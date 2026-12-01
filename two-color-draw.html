@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Two-Color Draw</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: playful, chunky, kid-proof — big targets, no tiny text.
+IDEA: a shared easel split down the middle, each kid has a paint tray along the bottom of their half.
+PICTURE: the drawing surface itself fills the whole screen.
+COLOUR and TYPE: white paper, bright crayon swatches, Baloo 2 for labels.
+LAYOUT: bottom trays per half that slide away, dashed divider in the center.
+*/
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16161c);--ink:light-dark(#1b1b22,#f2f2f5);--tray:light-dark(#f1f1f4,#24242c);--line:light-dark(#c9c9d3,#44444f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:600 16px/1.2 "Baloo 2",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+#c{position:fixed;inset:0;width:100vw;height:100vh;touch-action:none;display:block}
+.divider{position:fixed;top:0;bottom:0;left:50%;width:0;border-left:4px dashed var(--line);pointer-events:none}
+.tray{position:fixed;bottom:0;width:calc(50% - 2px);background:var(--tray);border-top:2px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 10px;padding:10px 12px;touch-action:manipulation;z-index:2;transition:transform .25s ease}
+.tray.L{left:0}
+.tray.R{right:0}
+.tray.hidden{transform:translateY(110%)}
+.group{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.sw{width:52px;height:52px;border-radius:50%;border:4px solid transparent;cursor:pointer;flex:none;box-shadow:inset 0 -6px 0 rgba(0,0,0,.18)}
+.sw[data-c="#ffffff"]{box-shadow:inset 0 -6px 0 rgba(0,0,0,.18),0 0 0 1px var(--line)}
+.sw.on{border-color:var(--ink);transform:scale(1.15)}
+.sw:focus-visible,.btn:focus-visible,.sz:focus-visible{outline:3px solid #2b6cff;outline-offset:2px}
+.sz{width:52px;height:52px;border-radius:12px;border:2px solid var(--line);background:var(--bg);display:grid;place-items:center;cursor:pointer}
+.sz i{display:block;border-radius:50%;background:var(--ink)}
+.sz.on{border-color:var(--ink);border-width:4px}
+.btn{min-height:52px;padding:0 14px;border-radius:14px;border:2px solid var(--line);background:var(--bg);color:var(--ink);font:800 16px "Baloo 2",sans-serif;cursor:pointer;white-space:nowrap}
+.btn.on{border-color:var(--ink);border-width:4px}
+.btn:active,.sw:active,.sz:active{transform:scale(.94)}
+.show{position:fixed;bottom:12px;z-index:2;display:none;align-items:center;gap:8px}
+.show.L{left:12px}.show.R{right:12px}
+.show.vis{display:flex}
+.show .dot{width:22px;height:22px;border-radius:50%;border:2px solid rgba(0,0,0,.25)}
+.top{position:fixed;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:3}
+.top .btn{min-height:44px;font-size:15px;opacity:.85}
+#confirm{position:fixed;inset:0;display:none;place-items:center;background:rgba(0,0,0,.45);z-index:5}
+#confirm div{background:var(--bg);padding:24px;border-radius:20px;text-align:center;max-width:320px}
+#confirm p{font-size:20px;margin:0 0 16px}
+#confirm .btn{width:120px;margin:0 6px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="divider"></div>
+<div class="tray L" id="trayL"></div>
+<div class="tray R" id="trayR"></div>
+<button class="btn show L" id="showL"><span class="dot"></span>Show colors</button>
+<button class="btn show R" id="showR"><span class="dot"></span>Show colors</button>
+<div class="top">
+  <button class="btn" id="fs">Full screen</button>
+  <button class="btn" id="clearAll">Clear all</button>
+</div>
+<div id="confirm"><div><p>Erase the whole picture?</p><button class="btn" id="yes">Yes</button><button class="btn" id="no">No</button></div></div>
+<script>
+{
+const COLORS=['#e8243c','#ff8a00','#ffd400','#2fbf4a','#1e88ff','#7b3fe4','#ff5fb0','#8a5a2b','#1b1b22','#ffffff'];
+const SIZES=[6,14,28];
+const sides={L:{color:'#e8243c',size:14,hidden:false},R:{color:'#1e88ff',size:14,hidden:false}};
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let dpr=1;
+
+function paper(){return getComputedStyle(document.body).backgroundColor}
+function fit(){
+  const old=document.createElement('canvas');old.width=cv.width;old.height=cv.height;
+  if(cv.width)old.getContext('2d').drawImage(cv,0,0);
+  dpr=window.devicePixelRatio||1;
+  cv.width=Math.round(innerWidth*dpr);cv.height=Math.round(innerHeight*dpr);
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle=paper();ctx.fillRect(0,0,cv.width,cv.height);
+  if(old.width)ctx.drawImage(old,0,0);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.lineCap='round';ctx.lineJoin='round';
+}
+addEventListener('resize',fit);fit();
+
+function buildTray(k){
+  const t=document.getElementById('tray'+k),s=sides[k];
+  t.innerHTML=
+    '<div class="group">'+COLORS.map(c=>'<button class="sw" aria-label="color '+c+'" data-c="'+c+'" style="background:'+c+'"></button>').join('')+'</div>'+
+    '<div class="group">'+SIZES.map(z=>'<button class="sz" aria-label="brush size '+z+'" data-z="'+z+'"><i style="width:'+Math.min(z,30)+'px;height:'+Math.min(z,30)+'px"></i></button>').join('')+
+    '<button class="btn" data-a="eraser">Eraser</button><button class="btn" data-a="clear">Clear my side</button><button class="btn" data-a="hide">Hide ▼</button></div>';
+  t.addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.c){s.color=b.dataset.c;s.erase=false}
+    else if(b.dataset.z){s.size=+b.dataset.z}
+    else if(b.dataset.a==='eraser'){s.erase=!s.erase}
+    else if(b.dataset.a==='clear'){clearSide(k)}
+    else if(b.dataset.a==='hide'){setHidden(k,true)}
+    mark(k);
+  });
+  document.getElementById('show'+k).onclick=()=>setHidden(k,false);
+  mark(k);
+}
+function mark(k){
+  const t=document.getElementById('tray'+k),s=sides[k];
+  t.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',!s.erase&&b.dataset.c===s.color));
+  t.querySelectorAll('.sz').forEach(b=>b.classList.toggle('on',+b.dataset.z===s.size));
+  t.querySelector('[data-a=eraser]').classList.toggle('on',!!s.erase);
+  document.querySelector('#show'+k+' .dot').style.background=s.erase?'transparent':s.color;
+}
+function setHidden(k,h){
+  sides[k].hidden=h;
+  document.getElementById('tray'+k).classList.toggle('hidden',h);
+  document.getElementById('show'+k).classList.toggle('vis',h);
+}
+function clearSide(k){
+  ctx.save();ctx.setTransform(1,0,0,1,0,0);
+  const half=cv.width/2;
+  ctx.fillStyle=paper();ctx.fillRect(k==='L'?0:half,0,half,cv.height);
+  ctx.restore();
+}
+buildTray('L');buildTray('R');
+
+/* Bottom edge of each side's drawing area: above the tray when it's showing, full height when hidden. */
+function bottomOf(k){
+  if(sides[k].hidden)return innerHeight;
+  return document.getElementById('tray'+k).getBoundingClientRect().top;
+}
+
+/* Multitouch: every finger (pointerId) gets its own stroke.
+   The side is fixed by where the finger first lands, and the stroke is clipped to that half. */
+const active=new Map();
+function sideOf(x){return x<innerWidth/2?'L':'R'}
+cv.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  try{cv.setPointerCapture(e.pointerId)}catch(_){}
+  const k=sideOf(e.clientX);
+  active.set(e.pointerId,{k,x:e.clientX,y:e.clientY});
+  stroke(k,e.clientX,e.clientY,e.clientX+0.01,e.clientY);
+});
+cv.addEventListener('pointermove',e=>{
+  const p=active.get(e.pointerId);if(!p)return;
+  const evs=e.getCoalescedEvents?e.getCoalescedEvents():[];
+  for(const ev of (evs.length?evs:[e])){stroke(p.k,p.x,p.y,ev.clientX,ev.clientY);p.x=ev.clientX;p.y=ev.clientY}
+});
+function end(e){active.delete(e.pointerId)}
+['pointerup','pointercancel','pointerleave'].forEach(n=>cv.addEventListener(n,end));
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+
+function stroke(k,x1,y1,x2,y2){
+  const s=sides[k],mid=innerWidth/2,b=bottomOf(k);
+  ctx.save();ctx.beginPath();
+  if(k==='L')ctx.rect(0,0,mid-2,b);else ctx.rect(mid+2,0,innerWidth-mid-2,b);
+  ctx.clip();
+  ctx.strokeStyle=s.erase?paper():s.color;
+  ctx.lineWidth=s.erase?Math.max(s.size*2.5,40):s.size;
+  ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  ctx.restore();
+}
+
+const dlg=document.getElementById('confirm');
+document.getElementById('clearAll').onclick=()=>{dlg.style.display='grid'};
+document.getElementById('no').onclick=()=>{dlg.style.display='none'};
+document.getElementById('yes').onclick=()=>{clearSide('L');clearSide('R');dlg.style.display='none'};
+const fsb=document.getElementById('fs');
+fsb.onclick=()=>{
+  try{
+    if(document.fullscreenElement)document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(()=>{});
+  }catch(_){}
+};
+document.addEventListener('fullscreenchange',()=>{fsb.textContent=document.fullscreenElement?'Exit full screen':'Full screen'});
+}
+</script>
+</body>
+</html>
